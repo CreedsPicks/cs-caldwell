@@ -7,7 +7,8 @@
      /<name>        → content/<name>.yaml
 
    Netlify serves index.html for every URL (see _redirects), and this script
-   takes it from there.
+   takes it from there. On GitHub Pages, 404.html (a copy of index.html)
+   does the same job.
    ========================================================================== */
 
 import { load as parseYaml } from './js-yaml.mjs';
@@ -16,6 +17,10 @@ import * as effects from './effects.js';
 import { attachForms } from './form.js';
 
 const app = document.getElementById('app');
+
+// The folder the site lives in: "/" on Netlify or a user site,
+// "/repo-name/" on a GitHub Pages project site. Worked out from this file's own URL.
+const BASE = new URL('../', import.meta.url).pathname;
 
 /* ---------- Loading YAML ---------- */
 class NotFoundError extends Error {}
@@ -48,7 +53,7 @@ function loadYaml(name) {
 async function fetchYaml(name) {
   const file = `content/${name}.yaml`;
   // "no-cache" still uses the browser cache but checks for edits first
-  const res = await fetch(`/${file}`, { cache: 'no-cache' });
+  const res = await fetch(`${BASE}${file}`, { cache: 'no-cache' });
   const type = res.headers.get('content-type') || '';
   if (res.status === 404 || type.includes('text/html')) throw new NotFoundError(file);
   if (!res.ok) throw new ContentError(file, `The server responded with ${res.status} ${res.statusText}.`);
@@ -100,9 +105,24 @@ function setMeta(site, page, slug) {
   if (description) document.querySelector('meta[name="description"]')?.setAttribute('content', description);
 }
 
+/**
+ * Makes "/about"-style links and "/images/..." paths from the YAML point
+ * inside the site folder, so they work on a GitHub Pages project site too.
+ */
+function fixLinks(root) {
+  if (BASE === '/') return;
+  root.querySelectorAll('a[href^="/"]:not([href^="//"]), img[src^="/"]:not([src^="//"])').forEach((el) => {
+    const attr = el.tagName === 'A' ? 'href' : 'src';
+    const value = el.getAttribute(attr);
+    if (!value.startsWith(BASE)) el.setAttribute(attr, BASE + value.slice(1));
+  });
+}
+
 /** /about → "about"; / → "home". Returns null for URLs that can't be a page. */
 function slugFromPath(pathname) {
-  const slug = decodeURIComponent(pathname).replace(/^\/+|\/+$/g, '').replace(/\.html$/, '');
+  let rest = decodeURIComponent(pathname);
+  if (rest.startsWith(BASE)) rest = rest.slice(BASE.length); // drop "/repo-name/"
+  const slug = rest.replace(/^\/+|\/+$/g, '').replace(/\.html$/, '');
   if (slug === '' || slug === 'index') return 'home';
   return /^[a-z0-9-]+$/.test(slug) && slug !== 'site' ? slug : null;
 }
@@ -138,6 +158,7 @@ async function route({ scroll = true } = {}) {
 
   if (id !== navigationId) return; // a newer navigation started meanwhile
   app.innerHTML = html;
+  fixLinks(app);
   renderedPath = path;
   setMeta(site, page, slug);
   effects.setMenu(false);
@@ -195,6 +216,8 @@ async function start() {
     const site = await loadYaml('site');
     document.getElementById('site-header').innerHTML = blocks.header(site);
     document.getElementById('site-footer').innerHTML = blocks.footer(site);
+    fixLinks(document.getElementById('site-header'));
+    fixLinks(document.getElementById('site-footer'));
     effects.initHeader();
   } catch (err) {
     console.error(err);
